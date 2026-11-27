@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Ardoise – Le Maillon Faible</title>
+<meta name="description" content="Ardoise pour écrire le nom du joueur éliminé.">
+<meta name="theme-color" content="#0b1a2e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ardoise">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+  :root {
+    --bg: #0b1a2e;
+    --bar: rgba(5, 12, 24, .82);
+    --accent: #e0202e;
+    --ink: #ffffff;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    font-family: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior: none;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none;
+  }
+  #board {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100dvh;
+    touch-action: none;
+    background:
+      radial-gradient(ellipse at 50% 40%, #16365c 0%, #0b1a2e 70%);
+  }
+  #hint {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    pointer-events: none; text-align: center; padding: 2rem;
+    font-size: clamp(1.2rem, 5vw, 2rem); opacity: .35; letter-spacing: .02em;
+    transition: opacity .25s;
+  }
+  #hint.hidden { opacity: 0; }
+  .bar {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    display: flex; gap: .6rem; justify-content: center; align-items: center;
+    padding: .6rem .8rem calc(.6rem + env(safe-area-inset-bottom));
+    background: var(--bar);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    transition: transform .25s ease;
+  }
+  body.focus .bar { transform: translateY(110%); }
+  button {
+    font: inherit; font-weight: 700; color: #fff;
+    border: 0; border-radius: 999px; padding: .85rem 1.3rem;
+    background: rgba(255,255,255,.12); min-height: 48px;
+    display: inline-flex; align-items: center; gap: .45rem;
+    touch-action: manipulation;
+  }
+  button:active { transform: scale(.96); }
+  button svg { width: 1.2em; height: 1.2em; }
+  #clear { background: var(--accent); font-size: 1.1rem; padding: .85rem 1.8rem; }
+  #toggleBar {
+    position: fixed; right: .8rem; top: calc(.8rem + env(safe-area-inset-top));
+    width: 44px; height: 44px; padding: 0; justify-content: center;
+    background: rgba(0,0,0,.35); opacity: 0; pointer-events: none; transition: opacity .25s;
+  }
+  body.focus #toggleBar { opacity: .7; pointer-events: auto; }
+  .flash { animation: flash .35s ease; }
+  @keyframes flash { from { background-color: rgba(224,32,46,.5); } to { background-color: transparent; } }
+</style>
+</head>
+<body>
+  <canvas id="board"></canvas>
+  <div id="hint">Écris le nom du maillon faible<br>avec ton doigt</div>
+
+  <button id="toggleBar" aria-label="Afficher les boutons">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+  </button>
+
+  <div class="bar">
+    <button id="undo" aria-label="Annuler le dernier trait">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>
+    </button>
+    <button id="clear">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+      Effacer
+    </button>
+    <button id="full" aria-label="Plein écran">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+  const hint = document.getElementById('hint');
+  let strokes = [];        // [{w, pts:[[x,y],...]}] in CSS pixels
+  let current = null;
+  let dpr = 1;
+
+  function baseWidth() {
+    return Math.max(6, Math.min(window.innerWidth, window.innerHeight) * 0.022);
+  }
+
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(window.innerWidth * dpr);
+    canvas.height = Math.round(window.innerHeight * dpr);
+    redraw();
+  }
+
+  function style() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#fff';
+    ctx.fillStyle = '#fff';
+    ctx.shadowColor = 'rgba(255,255,255,.35)';
+    ctx.shadowBlur = 4;
+  }
+
+  function drawStroke(s) {
+    const p = s.pts;
+    ctx.lineWidth = s.w;
+    if (p.length === 1) {
+      ctx.beginPath(); ctx.arc(p[0][0], p[0][1], s.w / 2, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(p[0][0], p[0][1]);
+    for (let i = 1; i < p.length - 1; i++) {
+      const mx = (p[i][0] + p[i + 1][0]) / 2, my = (p[i][1] + p[i + 1][1]) / 2;
+      ctx.quadraticCurveTo(p[i][0], p[i][1], mx, my);
+    }
+    const last = p[p.length - 1];
+    ctx.lineTo(last[0], last[1]);
+    ctx.stroke();
+  }
+
+  function redraw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    style();
+    strokes.forEach(drawStroke);
+    if (current) drawStroke(current);
+    hint.classList.toggle('hidden', strokes.length > 0 || !!current);
+  }
+
+  // Drawing (pointer events: finger, stylet, souris)
+  canvas.addEventListener('pointerdown', e => {
+    if (current) return; // un seul doigt à la fois
+    canvas.setPointerCapture(e.pointerId);
+    current = { id: e.pointerId, w: baseWidth(), pts: [[e.clientX, e.clientY]] };
+    document.body.classList.add('focus');
+    redraw();
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!current || e.pointerId !== current.id) return;
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (const ev of evs) current.pts.push([ev.clientX, ev.clientY]);
+    redraw();
+  });
+  const end = e => {
+    if (!current || e.pointerId !== current.id) return;
+    strokes.push({ w: current.w, pts: current.pts });
+    current = null;
+    redraw();
+  };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+
+  // Boutons
+  document.getElementById('clear').addEventListener('click', () => {
+    strokes = []; current = null; redraw();
+    canvas.classList.remove('flash'); void canvas.offsetWidth; canvas.classList.add('flash');
+    if (navigator.vibrate) navigator.vibrate(30);
+  });
+  document.getElementById('undo').addEventListener('click', () => { strokes.pop(); redraw(); });
+  document.getElementById('toggleBar').addEventListener('click', () => document.body.classList.remove('focus'));
+
+  // La barre réapparaît 1,2 s après le dernier trait
+  let barTimer;
+  canvas.addEventListener('pointerup', () => {
+    clearTimeout(barTimer);
+    barTimer = setTimeout(() => document.body.classList.remove('focus'), 1200);
+  });
+  canvas.addEventListener('pointerdown', () => clearTimeout(barTimer));
+
+  // Plein écran (Android/desktop ; sur iPhone : "Ajouter à l'écran d'accueil")
+  const fullBtn = document.getElementById('full');
+  const fsEl = document.documentElement;
+  const canFS = fsEl.requestFullscreen || fsEl.webkitRequestFullscreen;
+  const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone;
+  if (!canFS || standalone) fullBtn.style.display = 'none';
+  fullBtn.addEventListener('click', () => {
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    } else {
+      (fsEl.requestFullscreen || fsEl.webkitRequestFullscreen).call(fsEl, { navigationUI: 'hide' }).catch?.(() => {});
+    }
+  });
+
+  // Garder l'écran allumé pendant la partie
+  let lock = null;
+  async function wake() {
+    try { if ('wakeLock' in navigator && !lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => lock = null); } } catch {}
+  }
+  document.addEventListener('pointerdown', wake, { once: false });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
+
+  // Bloquer zoom / scroll iOS
+  document.addEventListener('gesturestart', e => e.preventDefault());
+  document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+
+  window.addEventListener('resize', resize);
+  resize();
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+</script>
+</body>
+</html>
