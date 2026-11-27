@@ -1,5 +1,5 @@
 // Cache hors-ligne : l'ardoise marche même si le Wi-Fi de la soirée lâche.
-const CACHE = 'ardoise-v1';
+const CACHE = 'ardoise-v2';
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
